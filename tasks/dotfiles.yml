@@ -1,32 +1,74 @@
-- name: Installing stow
+# Run as the workstation user. Only the package transaction requires root.
+- name: Check for the trusted dotfiles checkout
+  ansible.builtin.stat:
+    path: "{{ dotfiles_root }}/.git"
+    get_checksum: false
+  register: dotfiles_checkout
+
+- name: Clone dotfiles or explicitly update the checkout
+  ansible.builtin.git:
+    repo: git@github.com:tmlamb/.dotfiles.git
+    dest: "{{ dotfiles_root }}"
+    version: "{{ dotfiles_revision | default('main') }}"
+    recursive: true
+    force: false
+    accept_newhostkey: true
+  when:
+    - not ansible_check_mode
+    - not dotfiles_checkout.stat.exists or dotfiles_update | default(false) | bool
+
+# Older installers ignore arguments and unstow files. Do not invoke one, even
+# in check mode, until the shared manifest exists in this checkout.
+- name: Check for the shared manifest
+  ansible.builtin.stat:
+    path: "{{ dotfiles_root }}/arch/sandbox.packages"
+    get_checksum: false
+  register: dotfiles_packages
+
+- name: Require the preview-first dotfiles checkout
+  ansible.builtin.assert:
+    that: dotfiles_packages.stat.isreg | default(false)
+    fail_msg: Clone or update ~/.dotfiles to a reviewed revision with arch/sandbox.packages. Check mode never fetches code.
+
+- name: Read the effective Arch manifest from dotfiles without installing packages
+  ansible.builtin.command:
+    argv: ["{{ dotfiles_root }}/install", --list-packages]
+  check_mode: false
+  changed_when: false
+  register: dotfiles_manifest
+
+- name: Validate the package list before privilege escalation
+  ansible.builtin.assert:
+    that:
+      - dotfiles_manifest.stdout_lines | length > 0
+      - dotfiles_manifest.stdout_lines | reject('match', '^[a-z0-9][a-z0-9@._+-]*$') | list | length == 0
+      - "'stow' in dotfiles_manifest.stdout_lines"
+    fail_msg: Expected the current dotfiles installer and arch/sandbox.packages.
+
+- name: Install sandbox and development packages from the shared manifest
   become: true
   community.general.pacman:
-    name: ["stow"]
-  tags:
-    - install
-    - dotfiles
-    - stow
-- name: Cloning .dotfiles
-  ansible.builtin.git:
-    repo: 'git@github.com:tmlamb/.dotfiles.git'
-    dest: "{{ lookup('env', 'HOME') }}/.dotfiles"
-    recursive: yes
-    update: yes
-    accept_hostkey: yes
-    version: main
-  tags:
-    - install
-    - dotfiles
-    - stow
-- name: Remove existing zshrc
-  shell: rm $HOME/.zshrc
-  tags:
-    - install
-    - dotfiles
-    - stow
-- name: Stow dotfiles
-  shell: cd $HOME/.dotfiles && ./stowdirs
-  tags:
-    - install
-    - dotfiles
-    - stow
+    name: "{{ dotfiles_manifest.stdout_lines }}"
+    state: present
+  tags: [arch_packages]
+
+- name: Check whether GNU Stow is available for a preview
+  ansible.builtin.stat:
+    path: /usr/bin/stow
+  register: dotfiles_stow
+
+- name: Preview or apply the full workstation link plan without adopting conflicts
+  ansible.builtin.command:
+    argv: "{{ [dotfiles_root ~ '/stowdirs'] + ([] if ansible_check_mode else ['--apply']) }}"
+  environment:
+    DOTFILES: "{{ dotfiles_root }}"
+    STOW_FOLDERS: "{{ dotfiles_folders | default('') }}"
+  check_mode: false
+  when: not ansible_check_mode or dotfiles_stow.stat.exists
+  register: dotfiles_links
+  changed_when: "dotfiles_links.stderr is search('(?m)^(LINK|UNLINK|MKDIR|RMDIR):')"
+
+- name: Show pending link changes
+  ansible.builtin.debug:
+    var: dotfiles_links.stderr_lines
+  when: ansible_check_mode and dotfiles_links is changed

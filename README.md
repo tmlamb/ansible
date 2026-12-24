@@ -1,3 +1,30 @@
+# Arch workstation provisioning
+
+Ansible is the primary installer. Run it as the target desktop user, **not** with `sudo ansible-playbook`. Start from a fully upgraded Arch system with Git, OpenSSH, Ansible and `community.general` available. The playbook does not refresh pacman databases independently of a system upgrade.
+
+## Dotfiles and sandbox
+
+Use a trusted `~/.dotfiles` checkout with `install --list-packages`, `arch/sandbox.packages` and `arch/pnpm.versions`. Deploy those dotfiles changes before using this playbook on a new machine. The `dotfiles` tag alone assumes SSH access is already configured. Without an existing checkout it clones `main` on apply; check mode does not fetch code. Existing checkouts are left at their current revision unless you explicitly pass `-e dotfiles_update=true` (optionally `-e dotfiles_revision=<commit>`).
+
+```sh
+cd ~/ansible
+ansible-playbook local.yml --tags dotfiles --check -K
+ansible-playbook local.yml --tags dotfiles -K
+ansible-playbook local.yml --tags node,zsh -K
+# Install managed Pi on the host, then explicitly enable the broker:
+ansible-playbook local.yml --tags sandbox
+ansible-playbook local.yml --tags doctor
+```
+
+- `dotfiles`: read the effective package list from the clone, install missing packages with Ansible's pacman module, then run `stowdirs --apply` as the user. `--check` previews only. The default workstation selection includes Git identity, Sway and Ghostty; review these before applying. Use `-e dotfiles_folders=bin,pi-broker,pi,tmux,nvim,zsh,personal` for development profiles only. Compare and back up conflicting files manually. Nothing deletes `.zshrc` or writes a competing global Git config. A paired `/usr/local` Neovim build is retained; otherwise use Arch Neovim. The playbook no longer removes `~/neovim`.
+- `node`: install bootstrap tools, preserve an existing `~/.local/bin/node` or bootstrap Node 24, and seed Corepack from the same pnpm pins as the sandbox tests. `--tags corepack` repeats just that last step with an existing runtime. Global npm tools are separate from pnpm. Existing alternate shims are not removed automatically.
+- `zsh`: clone the framework and plugins without invoking an installer that changes `.zshrc`. Run `p10k configure` yourself. Restore Neovim plugins and Mason tools separately as described in `~/.dotfiles/docs/sandbox-recovery.md`.
+- `sandbox`: opt-in only, even on a full run. Checks runtime and unit paths, enables the **user** socket, and runs `sandbox doctor`. It does not restart an active broker or handle model credentials. `doctor` runs just the read-only checks.
+
+These tags avoid unrelated workstation tasks. The untagged play still provisions personal SSH material, desktop software, projects and other services; review those tasks and provide any required vault password separately. The standalone dotfiles installer is a recovery option, not an additional step in Ansible provisioning.
+
+`bash tests/dotfiles.sh` checks preview, conflicts, apply and idempotence in a temporary home using the local dotfiles checkout. It skips pacman, services and personal tasks.
+
 # Installed utilities
 
 ## imv

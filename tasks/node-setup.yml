@@ -1,47 +1,62 @@
-- name: Install nodejs and npm
+# The distro tools bootstrap n. The sandbox uses the separate ~/.local runtime.
+- name: Install system Node and npm for bootstrapping
   become: true
   community.general.pacman:
-    name: ["nodejs", "npm"]
-    state: latest
-  tags:
-    - install
-    - node
+    name: [nodejs, npm]
+    state: present
 
-- name: npmjs prefix
-  shell: mkdir -p ~/.local/.npm-global
-  tags:
-  - install
-  - node
+- name: Create the user npm tools prefix
+  ansible.builtin.file:
+    path: "{{ lookup('env', 'HOME') }}/.local/.npm-global"
+    state: directory
+    mode: '0755'
 
-- name: add npmjs to path
-  shell: PATH=~/.local/.npm-global/bin:$PATH
-  tags:
-  - install
-  - node
-
-- name: npmjs global settings
-  shell: npm config set prefix '~/.local/.npm-global'
-  tags:
-  - install
-  - node
-
-- name: npmjs global settings export path in case I don't have dotfiles installed
-  shell: export PATH=~/.local/.npm-global/bin:$PATH
-  tags:
-  - install
-  - node
-  - npm-path
-
-- name: Install N
-  npm:
+- name: Install n without changing the user's npm configuration
+  community.general.npm:
     name: n
-    global: yes
-  tags:
-    - install
-    - node
+    executable: /usr/bin/npm
+    global: true
+    state: present
+  environment:
+    npm_config_prefix: "{{ lookup('env', 'HOME') }}/.local/.npm-global"
 
-- name: Install correct version of Node
-  shell: N_PREFIX=~/.local ~/.local/.npm-global/bin/n 22
-  tags:
-    - install
-    - node
+- name: Bootstrap the local Node runtime without replacing an existing installation
+  ansible.builtin.command:
+    argv:
+      - "{{ lookup('env', 'HOME') }}/.local/.npm-global/bin/n"
+      - "{{ node_version | default('24') }}"
+    creates: "{{ lookup('env', 'HOME') }}/.local/bin/node"
+  environment:
+    N_PREFIX: "{{ lookup('env', 'HOME') }}/.local"
+
+- name: Prepare the same Corepack releases used by the sandbox fixtures
+  tags: [corepack]
+  vars:
+    local_prefix: "{{ lookup('env', 'HOME') }}/.local"
+    corepack_home: "{{ lookup('env', 'HOME') }}/.cache/node/corepack"
+    pnpm_versions: "{{ lookup('ansible.builtin.file', dotfiles_root ~ '/arch/pnpm.versions').splitlines() }}"
+  environment:
+    PATH: "{{ local_prefix }}/bin:/usr/bin"
+    COREPACK_HOME: "{{ corepack_home }}"
+  block:
+    - name: Validate pinned pnpm releases
+      ansible.builtin.assert:
+        that:
+          - pnpm_versions | length > 0
+          - pnpm_versions | reject('match', '^[0-9]+[.][0-9]+[.][0-9]+$') | list | length == 0
+
+    - name: Install Corepack if the local Node distribution did not include it
+      ansible.builtin.command:
+        argv: ["{{ local_prefix }}/bin/npm", install, --global, --prefix, "{{ local_prefix }}", corepack]
+        creates: "{{ local_prefix }}/bin/corepack"
+
+    - name: Enable the local pnpm shim without overwriting an existing command
+      ansible.builtin.command:
+        argv: ["{{ local_prefix }}/bin/corepack", enable, --install-directory, "{{ local_prefix }}/bin", pnpm]
+        creates: "{{ local_prefix }}/bin/pnpm"
+
+    - name: Cache missing pnpm releases without changing the global default
+      ansible.builtin.command:
+        argv: ["{{ local_prefix }}/bin/corepack", install, --global, --cache-only, "pnpm@{{ item }}"]
+        creates: "{{ corepack_home }}/v1/pnpm/{{ item }}/.corepack"
+      loop: "{{ pnpm_versions }}"

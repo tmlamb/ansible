@@ -1,0 +1,40 @@
+# Explicit --tags sandbox only. Host account installation and login are separate.
+- name: Check that the managed runtime and Stow-managed user units are ready
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/{{ item }}"
+    get_checksum: false
+    get_mime: false
+  register: sandbox_prerequisites
+  loop:
+    - .local/bin/node
+    - .pi/agent/install/current-version
+    - .local/scripts/sandbox
+    - .config/systemd/user/pi-broker.socket
+    - .config/systemd/user/pi-broker.service
+  failed_when: >-
+    not sandbox_prerequisites.stat.exists or
+    (item.startswith('.config/systemd/') and
+     sandbox_prerequisites.stat.lnk_source | default('') != dotfiles_root ~ '/pi-broker/' ~ item)
+
+- name: Reload user units and enable socket activation without restarting Pi
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+    name: pi-broker.socket
+    enabled: true
+    state: started
+
+- name: Validate the sandbox installation without activating the broker
+  ansible.builtin.command:
+    argv: ["{{ dotfiles_root }}/bin/.local/scripts/sandbox", doctor]
+  register: sandbox_doctor
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode or 'doctor' in ansible_run_tags
+  tags: [doctor]
+
+- name: Report the host preflight
+  ansible.builtin.debug:
+    var: sandbox_doctor.stdout_lines
+  when: sandbox_doctor.stdout_lines is defined
+  tags: [doctor]

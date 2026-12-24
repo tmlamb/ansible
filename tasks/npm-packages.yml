@@ -1,10 +1,4 @@
-- name: Install pnpm
-  npm:
-    name: pnpm
-    global: yes
-  tags:
-    - install
-    - node
+# pnpm is provided by Corepack in node-setup.yml, not by a second npm shim.
 - name: Install eslint
   npm:
     name: eslint

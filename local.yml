@@ -4,20 +4,21 @@
     source_key: "./.ssh/id_rsa"
     dest_key: "{{ lookup('env', 'HOME') }}/.ssh/id_rsa"
     personal: "{{ lookup('env', 'HOME') }}/workspaces"
+    dotfiles_root: "{{ lookup('env', 'HOME') }}/.dotfiles"
   pre_tasks:
-  - name: Update pacman cache
-    become: true
-    community.general.pacman:
-      update_cache: true
-    tags:
-      - install
-      - core
-  - include_vars: user_vars.yml
-  - debug: msg="Hello, {{ name }}!"
+    - name: Provision the invoking user's home, never root's
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['user_uid'] | int != 0
+          - dotfiles_root == lookup('env', 'HOME') ~ '/.dotfiles'
+        fail_msg: Run as the target user with --ask-become-pass, not sudo ansible-playbook.
+      tags: [always]
   tasks:
     - block:
       - include_tasks: tasks/ssh.yml
-      - include_tasks: tasks/git-setup.yml
+      # The shared manifest must run before desktop, runtime and profile setup.
+      - ansible.builtin.import_tasks: tasks/dotfiles.yml
+        tags: [dotfiles]
       - include_tasks: tasks/core-setup.yml
       - include_tasks: tasks/yay.yml
       - include_tasks: tasks/aur.yml
@@ -26,11 +27,18 @@
       - include_tasks: tasks/productivity-tools.yml
       - include_tasks: tasks/docker.yml
       - include_tasks: tasks/personal-projects.yml
-      - include_tasks: tasks/node-setup.yml
-      - include_tasks: tasks/npm-packages.yml
-      - include_tasks: tasks/zsh-setup.yml
-      - include_tasks: tasks/nvim-setup.yml
-      - include_tasks: tasks/dotfiles.yml
+      - ansible.builtin.import_tasks: tasks/node-setup.yml
+        tags: [node]
+      - ansible.builtin.include_tasks:
+          file: tasks/npm-packages.yml
+          apply:
+            environment:
+              npm_config_prefix: "{{ lookup('env', 'HOME') }}/.local/.npm-global"
+      - ansible.builtin.import_tasks: tasks/zsh-setup.yml
+        tags: [zsh]
+      # Opt in after installing managed Pi. Never run a service as root.
+      - ansible.builtin.import_tasks: tasks/sandbox.yml
+        tags: [never, sandbox]
       - include_tasks: tasks/minecraft.yml
       - include_tasks: tasks/display-calibration.yml
       - include_tasks: tasks/scallion.yml

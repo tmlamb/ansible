@@ -11,7 +11,7 @@
 - name: Install System Packages
   become: true
   community.general.pacman:
-    name: [ "lua51", "luarocks", "unzip", "alsa-utils", "clang", "openssh" ]
+    name: [ "lua51", "luarocks", "alsa-utils", "clang" ]
     state: latest
   tags:
     - install
@@ -22,7 +22,7 @@
 - name: Install System Packages 2 (the rest)
   become: true
   community.general.pacman:
-    name: [ "sway", "swaybg", "swayidle", "swaylock", "curl", "wget", "btop", "jq", "qt5-wayland", "qt6-wayland", "pipewire", "pipewire-audio", "pipewire-pulse", "bluez", "bluez-utils", "bluez-deprecated-tools", "fwupd", "xdg-desktop-portal-wlr", "docker-buildx", "cifs-utils", "wmenu", "less", "git-delta" ]
+    name: [ "swaybg", "swayidle", "swaylock", "wget", "btop", "qt5-wayland", "qt6-wayland", "pipewire", "pipewire-audio", "pipewire-pulse", "bluez", "bluez-utils", "bluez-deprecated-tools", "fwupd", "xdg-desktop-portal-wlr", "docker-buildx", "cifs-utils", "wmenu", "less", "git-delta" ]
     state: latest
   tags:
     - install
