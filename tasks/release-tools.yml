@@ -1,0 +1,39 @@
+# Keep the scanners separate from runtime provisioning and database updates.
+- name: Provision optional host release tools
+  vars:
+    release_packages: [gitleaks, osv-scanner, uv]
+    semgrep_version: '1.190.0'
+    semgrep_bin: "{{ lookup('env', 'HOME') }}/.local/bin/semgrep"
+  block:
+    - name: Check installed Arch release tools before requesting privileges
+      ansible.builtin.command:
+        argv: "{{ ['/usr/bin/pacman', '-T'] + release_packages }}"
+      check_mode: false
+      register: release_missing
+      failed_when: release_missing.rc not in [0, 127]
+      changed_when: false
+
+    - name: Install missing Arch release tools
+      become: true
+      community.general.pacman:
+        name: "{{ release_packages }}"
+        state: present
+      when: release_missing.rc == 127
+
+    - name: Install the reviewed Semgrep version in the user's uv tool environment
+      ansible.builtin.command:
+        argv: [/usr/bin/uv, tool, install, "semgrep=={{ semgrep_version }}"]
+        creates: "{{ semgrep_bin }}"
+      environment:
+        UV_TOOL_BIN_DIR: "{{ semgrep_bin | dirname }}"
+
+    - name: Verify Semgrep without telemetry, updates or automatic replacement
+      ansible.builtin.command:
+        argv: ["{{ semgrep_bin }}", --version, --disable-version-check, --metrics=off]
+      environment:
+        SEMGREP_SEND_METRICS: 'off'
+        SEMGREP_ENABLE_VERSION_CHECK: '0'
+      register: semgrep_check
+      changed_when: false
+      failed_when: semgrep_check.rc != 0 or semgrep_check.stdout | trim != semgrep_version
+      when: not ansible_check_mode
