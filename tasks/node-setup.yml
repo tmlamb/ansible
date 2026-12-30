@@ -11,7 +11,16 @@
     state: directory
     mode: '0755'
 
+- name: Install n from the offline Lab seed
+  when: lab_offline | default(false) | bool
+  ansible.builtin.command:
+    argv: [/usr/bin/npm, install, --offline, --ignore-scripts, --no-audit, --no-fund, --global, /seed/n.tgz]
+    creates: "{{ lookup('env', 'HOME') }}/.local/.npm-global/bin/n"
+  environment:
+    npm_config_prefix: "{{ lookup('env', 'HOME') }}/.local/.npm-global"
+
 - name: Install n without changing the user's npm configuration
+  when: not (lab_offline | default(false) | bool)
   community.general.npm:
     name: n
     executable: /usr/bin/npm
@@ -22,9 +31,7 @@
 
 - name: Bootstrap the local Node runtime without replacing an existing installation
   ansible.builtin.command:
-    argv:
-      - "{{ lookup('env', 'HOME') }}/.local/.npm-global/bin/n"
-      - "{{ node_version | default('24') }}"
+    argv: "{{ [lookup('env', 'HOME') ~ '/.local/.npm-global/bin/n'] + (['--offline'] if lab_offline | default(false) | bool else []) + [node_version | default('24') | string] }}"
     creates: "{{ lookup('env', 'HOME') }}/.local/bin/node"
   environment:
     N_PREFIX: "{{ lookup('env', 'HOME') }}/.local"

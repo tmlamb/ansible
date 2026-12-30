@@ -11,12 +11,9 @@ cd ~/ansible
 ansible-playbook local.yml --tags dotfiles --check -K
 ansible-playbook local.yml --tags dotfiles -K
 ansible-playbook local.yml --tags node,zsh -K
-# Install managed Pi on the host, then explicitly enable the broker:
+# Install managed Pi on the host, prepare the VM, then enable the broker:
+bash ~/.dotfiles/bin/.local/lib/zipline/vm.sh install
 ansible-playbook local.yml --tags sandbox
-
-# Optional: disposable Docker shells for Zipline worktrees
-ansible-playbook local.yml --tags sandbox_docker --check
-ansible-playbook local.yml --tags sandbox_docker -K
 ansible-playbook local.yml --tags doctor
 # Optional on machines used for local release checks:
 ansible-playbook local.yml --tags release_tools --check -K
@@ -27,10 +24,12 @@ ansible-playbook local.yml --tags release_tools -K
 - `node`: install bootstrap tools, preserve an existing `~/.local/bin/node` or bootstrap Node 24, and seed Corepack from the same pnpm pins as the sandbox tests. `--tags corepack` repeats just that last step with an existing runtime. Global npm tools are separate from pnpm. Existing alternate shims are not removed automatically.
 - `zsh`: clone the framework and plugins without invoking an installer that changes `.zshrc`. Run `p10k configure` yourself. Restore Neovim plugins and Mason tools separately as described in `~/.dotfiles/docs/sandbox-recovery.md`.
 - `release_tools`: opt-in only. Install Gitleaks, OSV-Scanner and uv from Arch, then the reviewed Semgrep version in a user-owned uv tool environment. Existing Semgrep binaries are checked on apply, never automatically replaced. If the version differs, review `tasks/release-tools.yml` before changing the pin or your installation. Arch package versions follow the workstation's package database. This tag does not scan repositories, enable services or download advisory databases.
-- `sandbox_docker`: opt-in only. Install the system Docker binaries, Compose, Buildx, RootlessKit and namespace/network tools. Networked panes and engines use slirp4netns and nftables in a private gateway, not a workstation firewall service. These networking packages are also included in `arch/sandbox.packages` for non-Docker use. Requires an existing allocation of at least 65,536 subordinate UIDs and GIDs for the invoking account. It does not allocate ranges, join the docker group, start Docker, enable a socket or run a container. The separate full-playbook `tasks/docker.yml` workstation configuration is unchanged and is not a prerequisite. After updating dotfiles and reloading tmux, open a fresh single-worktree Zipline workspace. Regular shells get an isolated Docker socket automatically; the first connection starts the engine. See `~/.dotfiles/docs/sandbox.md` for limitations.
+- Zipline runs Docker, Compose and Buildx inside each workspace VM. The separate host Docker setup in `tasks/docker.yml` is not a prerequisite.
 - `sandbox`: opt-in only, even on a full run. Checks runtime and unit paths, enables the **user** socket, and runs `sandbox doctor`. It does not restart an active broker or handle model credentials. `doctor` runs just the read-only checks.
 
-These tags avoid unrelated workstation tasks. The untagged play still provisions personal SSH material, desktop software, projects and other services; review those tasks and provide any required vault password separately. The standalone dotfiles installer is a recovery option, not an additional step in Ansible provisioning.
+`lab` is reserved for the offline Zipline Lab installer. Use `zl lab fresh` from the workstation, not `ansible-playbook --tags lab` on the host. The installer stages an explicit list of playbooks and tasks (never this entire checkout), runs `local.yml --tags lab` as the non-root guest user and reuses `dotfiles`, `node-setup` and `zsh-setup` against a verified read-only package seed. The profile selects headless Stow links and keeps provider services, personal SSH setup and desktop tasks off. `local.yml` rejects this tag on the workstation and refuses other profiles inside the Lab. The seed is not available after installation. See `~/.dotfiles/docs/zipline-lab.md` for prerequisites and recovery.
+
+The workstation tags above avoid unrelated workstation tasks. The untagged play still provisions personal SSH material, desktop software, projects and other services; review those tasks and provide any required vault password separately. The standalone dotfiles installer is a recovery option, not an additional step in Ansible provisioning.
 
 `bash tests/dotfiles.sh` checks preview, conflicts, apply and idempotence in a temporary home using the local dotfiles checkout. It skips pacman, services and personal tasks.
 

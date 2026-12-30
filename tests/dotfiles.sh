@@ -36,4 +36,10 @@ for path in .zshrc .gitconfig .config/sway/config .local/scripts/zipline .config
 done
 "${play[@]}" >"$fixture/rerun"
 grep -q 'changed=0 ' "$fixture/rerun"
-printf 'Ansible preview, conflict, apply and rerun passed.\n'
+# The offline profile must fail before touching a workstation, even in check mode.
+if ansible-playbook -i 'localhost,' -c local local.yml --tags lab --check \
+    -e ansible_become=false -e ansible_python_interpreter=/usr/bin/python3 >"$fixture/lab" 2>&1; then
+    exit 1
+fi
+grep -q 'Only --tags lab may run inside the Lab' "$fixture/lab"
+printf 'Ansible preview, conflict, apply, rerun and Lab refusal passed.\n'

@@ -6,6 +6,19 @@
     personal: "{{ lookup('env', 'HOME') }}/workspaces"
     dotfiles_root: "{{ lookup('env', 'HOME') }}/.dotfiles"
   pre_tasks:
+    - name: Identify the headless Lab independently of command-line variables
+      ansible.builtin.stat:
+        path: /etc/zipline-lab
+        get_checksum: false
+      register: lab_marker
+      tags: [always]
+    - name: Keep Lab and workstation provisioning separate
+      ansible.builtin.assert:
+        that:
+          - lab_marker.stat.exists == ('lab' in ansible_run_tags)
+          - not lab_marker.stat.exists or ansible_run_tags | length == 1
+        fail_msg: Only --tags lab may run inside the Lab. Do not use it on a workstation.
+      tags: [always]
     - name: Provision the invoking user's home, never root's
       ansible.builtin.assert:
         that:
@@ -14,6 +27,12 @@
         fail_msg: Run as the target user with --ask-become-pass, not sudo ansible-playbook.
       tags: [always]
   tasks:
+    - name: Provision the offline development workstation
+      ansible.builtin.include_tasks:
+        file: tasks/lab.yml
+        apply:
+          tags: [lab]
+      tags: [never, lab]
     - block:
       - include_tasks: tasks/ssh.yml
       # The shared manifest must run before desktop, runtime and profile setup.
@@ -39,9 +58,6 @@
       # Release checks are host-only, not a prerequisite for sandbox launches.
       - ansible.builtin.import_tasks: tasks/release-tools.yml
         tags: [never, release_tools]
-      # Independent of tasks/docker.yml: no workstation socket or group grant.
-      - ansible.builtin.import_tasks: tasks/sandbox-docker.yml
-        tags: [never, sandbox_docker]
       # Opt in after installing managed Pi. Never run a service as root.
       - ansible.builtin.import_tasks: tasks/sandbox.yml
         tags: [never, sandbox]

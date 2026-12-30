@@ -1,0 +1,77 @@
+# This play runs as the guest account inside the offline installer, never on
+# the physical host. The read-only seed is removed before the first login.
+- name: Require a local Lab installation seed
+  ansible.builtin.command:
+    argv: [/usr/bin/cmp, /seed/revision, /etc/zipline-lab]
+  changed_when: false
+  check_mode: false
+
+- name: Apply the workstation roles with offline sources and headless links
+  vars:
+    dotfiles_folders: bin,tmux,zsh,personal,nvim
+    dotfiles_update: false
+    lab_offline: true
+    node_version: "{{ lookup('ansible.builtin.file', '/seed/node-version') }}"
+  module_defaults:
+    community.general.pacman:
+      config: /run/lab-pacman.conf
+  block:
+    - ansible.builtin.import_tasks: dotfiles.yml
+    - ansible.builtin.import_tasks: node-setup.yml
+    - ansible.builtin.import_tasks: zsh-setup.yml
+
+    - name: Install offline development tools
+      become: true
+      community.general.pacman:
+        name: [base-devel, cpio, fd, rsync]
+        state: present
+
+    # Reuse the editor's existing offline plugin policy. The links point to
+    # editable Stow configuration and guest-local sources, never a host mount.
+    - name: Prepare the offline Neovim paths
+      become: true
+      ansible.builtin.file:
+        path: /opt/workspace
+        state: directory
+        mode: '0755'
+
+    - name: Create the guest-local language server directory
+      ansible.builtin.file:
+        path: "{{ ansible_facts['user_dir'] }}/.local/share/nvim/mason"
+        state: directory
+        mode: '0755'
+
+    - name: Connect the offline profile to workstation Neovim resources
+      become: true
+      ansible.builtin.file:
+        src: "{{ lookup('env', 'HOME') }}/{{ item.src }}"
+        dest: "/opt/workspace/{{ item.name }}"
+        state: link
+      loop:
+        - { name: nvim, src: .config/nvim }
+        - { name: lazy, src: .local/share/nvim/lazy }
+        - { name: mason, src: .local/share/nvim/mason }
+
+    - name: Disable automatic editor downloads without changing the shell environment
+      ansible.builtin.copy:
+        dest: "{{ ansible_facts['user_dir'] }}/.local/bin/nvim"
+        mode: '0755'
+        content: |
+          #!/usr/bin/bash
+          export XDG_CONFIG_HOME=/opt/workspace
+          exec /usr/bin/nvim "$@"
+
+    - name: Expose the nested broker extension without activating a provider service
+      ansible.builtin.file:
+        src: "{{ dotfiles_root }}/pi-broker/.local/lib/pi-broker"
+        dest: "{{ ansible_facts['user_dir'] }}/.local/lib/pi-broker"
+        state: link
+
+    - name: Verify the offline managed runtime and pnpm cache
+      ansible.builtin.command:
+        argv: ["{{ ansible_facts['user_dir'] }}/.local/bin/corepack", "pnpm@{{ item }}", --version]
+      environment:
+        PATH: "{{ ansible_facts['user_dir'] }}/.local/bin:/usr/bin"
+        COREPACK_ENABLE_NETWORK: '0'
+      loop: "{{ lookup('ansible.builtin.file', dotfiles_root ~ '/arch/pnpm.versions').splitlines() }}"
+      changed_when: false
